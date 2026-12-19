@@ -160,8 +160,6 @@ namespace System.Runtime.CompilerServices
                 }
             }
 
-            // compute a new content-based MVID so tools that cache metadata by MVID
-            // (e.g. Rider/ReSharper) don't confuse the publicized assembly with the original
             assembly.Write(target, new WriterParameters { DeterministicMvid = true });
             // copy XML docs alongside the new assembly
             var xmlSource = Path.ChangeExtension(source, ".xml");
