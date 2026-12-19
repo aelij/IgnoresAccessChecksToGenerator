@@ -158,13 +158,11 @@ namespace System.Runtime.CompilerServices
                         }
                     }
                 }
-
-                // give the publicized module its own identity so tools that cache metadata by MVID
-                // (e.g. Rider/ReSharper) don't confuse it with the original assembly
-                module.Mvid = ComputePublicizedMvid(module.Mvid, assemblyName, excludedTypeNames.GetExcludedTypeNames(assemblyName));
             }
 
-            assembly.Write(target);
+            // compute a new content-based MVID so tools that cache metadata by MVID
+            // (e.g. Rider/ReSharper) don't confuse the publicized assembly with the original
+            assembly.Write(target, new WriterParameters { DeterministicMvid = true });
             // copy XML docs alongside the new assembly
             var xmlSource = Path.ChangeExtension(source, ".xml");
             if (File.Exists(xmlSource))
@@ -173,34 +171,6 @@ namespace System.Runtime.CompilerServices
                 File.Copy(xmlSource, xmlTarget, overwrite: true);
                 Log.LogMessageFromText($"Copied XML docs to {xmlTarget}", MessageImportance.Low);
             }
-        }
-
-        internal static Guid ComputePublicizedMvid(Guid originalMvid, string assemblyName, IEnumerable<string> excludedTypeNames)
-        {
-            var builder = new System.Text.StringBuilder();
-            builder.Append("IgnoresAccessChecksToGenerator").Append('\n');
-            builder.Append(originalMvid.ToString("D")).Append('\n');
-            builder.Append(assemblyName.ToUpperInvariant()).Append('\n');
-            foreach (var typeName in excludedTypeNames
-                .Select(t => t.ToUpperInvariant())
-                .Distinct(StringComparer.Ordinal)
-                .OrderBy(t => t, StringComparer.Ordinal))
-            {
-                builder.Append(typeName).Append('\n');
-            }
-
-            byte[] hash;
-            using (var sha256 = System.Security.Cryptography.SHA256.Create())
-            {
-                hash = sha256.ComputeHash(System.Text.Encoding.UTF8.GetBytes(builder.ToString()));
-            }
-
-            var guidBytes = new byte[16];
-            Array.Copy(hash, guidBytes, guidBytes.Length);
-            // mark as an RFC 4122 version 5 (name-based, SHA) GUID
-            guidBytes[7] = (byte)((guidBytes[7] & 0x0F) | 0x50);
-            guidBytes[8] = (byte)((guidBytes[8] & 0x3F) | 0x80);
-            return new Guid(guidBytes);
         }
 
         private string GetFullFilePath(string basePath, string path) =>
@@ -232,11 +202,6 @@ namespace System.Runtime.CompilerServices
 
                     set.Add(typeName);
                 }
-            }
-
-            public IEnumerable<string> GetExcludedTypeNames(string assemblyName)
-            {
-                return _perAssembly.TryGetValue(assemblyName, out var set) ? _global.Concat(set) : _global;
             }
 
             public bool IsExcluded(string assemblyName, string typeFullName)

@@ -47,29 +47,6 @@ public class PublicizeInternalsTests
     }
 
     [TestMethod]
-    public void ComputePublicizedMvid_DiffersFromOriginalAndIsDeterministic()
-    {
-        var original = Guid.NewGuid();
-
-        var mvid1 = PublicizeInternals.ComputePublicizedMvid(original, "TestAssembly", ["A.B", "C.D"]);
-        var mvid2 = PublicizeInternals.ComputePublicizedMvid(original, "TestAssembly", ["C.D", "A.B"]);
-
-        Assert.AreNotEqual(original, mvid1);
-        Assert.AreEqual(mvid1, mvid2);
-    }
-
-    [TestMethod]
-    public void ComputePublicizedMvid_DependsOnInputs()
-    {
-        var original = Guid.NewGuid();
-        var baseline = PublicizeInternals.ComputePublicizedMvid(original, "TestAssembly", []);
-
-        Assert.AreNotEqual(baseline, PublicizeInternals.ComputePublicizedMvid(Guid.NewGuid(), "TestAssembly", []));
-        Assert.AreNotEqual(baseline, PublicizeInternals.ComputePublicizedMvid(original, "OtherAssembly", []));
-        Assert.AreNotEqual(baseline, PublicizeInternals.ComputePublicizedMvid(original, "TestAssembly", ["A.B"]));
-    }
-
-    [TestMethod]
     public void Execute_PublicizedAssembly_HasDifferentDeterministicMvid()
     {
         var sourcePath = typeof(PublicizeInternals).Assembly.Location;
@@ -178,16 +155,5 @@ public class TypeExclusionsTests
         exclusions.Add("", assemblyName: "AssemblyA");
 
         Assert.IsFalse(exclusions.IsExcluded("AssemblyA", ""));
-    }
-
-    [TestMethod]
-    public void GetExcludedTypeNames_ReturnsGlobalAndAssemblyScoped()
-    {
-        var exclusions = new PublicizeInternals.TypeExclusions();
-        exclusions.Add("Global.Type", assemblyName: "");
-        exclusions.Add("Scoped.Type", assemblyName: "AssemblyA");
-
-        CollectionAssert.AreEquivalent(new[] { "Global.Type", "Scoped.Type" }, exclusions.GetExcludedTypeNames("AssemblyA").ToArray());
-        CollectionAssert.AreEquivalent(new[] { "Global.Type" }, exclusions.GetExcludedTypeNames("AssemblyB").ToArray());
     }
 }
