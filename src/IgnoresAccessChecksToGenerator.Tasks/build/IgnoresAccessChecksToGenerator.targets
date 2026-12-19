@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <_IACTG_TargetFramework Condition="'$(MSBuildRuntimeType)' == 'Core'">netstandard2.0</_IACTG_TargetFramework>
-    <_IACTG_TargetFramework Condition="'$(MSBuildRuntimeType)' != 'Core'">net462</_IACTG_TargetFramework>
+    <_IACTG_TargetFramework Condition="'$(MSBuildRuntimeType)' != 'Core'">net472</_IACTG_TargetFramework>
     <_IACTG_TaskAssembly>$(MSBuildThisFileDirectory)../tools/$(_IACTG_TargetFramework)/IgnoresAccessChecksToGenerator.Tasks.dll</_IACTG_TaskAssembly>
     <_IACTG_IntermediatePath>$(IntermediateOutputPath)/IgnoresAccessChecksToGenerator</_IACTG_IntermediatePath>
     <_IACTG_CodeFilePath>$(_IACTG_IntermediatePath)/IgnoresAccessChecksTo.cs</_IACTG_CodeFilePath>
@@ -10,9 +10,9 @@
   </PropertyGroup>
 
   <UsingTask AssemblyFile="$(_IACTG_TaskAssembly)" TaskName="IgnoresAccessChecksToGenerator.Tasks.PublicizeInternals" />
+  <UsingTask AssemblyFile="$(_IACTG_TaskAssembly)" TaskName="IgnoresAccessChecksToGenerator.Tasks.ResolveImplementationReferences" />
 
-  <Target Name="GetIgnoresAccessChecksToGeneratorReferencePaths"
-          Returns="@(_IACTG_InputReferencePath);@(_IACTG_OutputReferencePath)">
+  <Target Name="_IACTG_CollectItems">
     <ItemGroup>
       <!-- legacy properties/items -->
       <IgnoresAccessChecksTo Include="$(InternalsAssemblyNames.Split(;))" />
@@ -20,6 +20,89 @@
       <IgnoresAccessChecksToExcludeTypeName Include="$(InternalsAssemblyExcludeTypeNames.Split(;))" />
       <IgnoresAccessChecksToExcludeTypeName Include="@(InternalsAssemblyExcludeTypeName)" />
     </ItemGroup>
+  </Target>
+
+  <!-- .NET runtime internals (e.g. System.Private.CoreLib) only exist in the runtime pack's implementation assemblies. -->
+  <Target Name="_IACTG_ResolveRuntimePack"
+          DependsOnTargets="_IACTG_CollectItems">
+    <ItemGroup>
+      <_IACTG_PrivateAssemblyName Include="@(IgnoresAccessChecksTo)" Condition="$([System.String]::Copy('%(Identity)').StartsWith('System.Private.'))" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_IACTG_UseRuntimePack>$(IgnoresAccessChecksToUseRuntimePack)</_IACTG_UseRuntimePack>
+      <_IACTG_UseRuntimePack Condition="'$(_IACTG_UseRuntimePack)' == '' and '@(_IACTG_PrivateAssemblyName)' != ''">true</_IACTG_UseRuntimePack>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_IACTG_UseRuntimePack)' == 'true'">
+      <_IACTG_KnownFrameworkReference Include="@(KnownFrameworkReference)" Condition="'%(Identity)' == 'Microsoft.NETCore.App' and '%(TargetFramework)' == 'net$(_TargetFrameworkVersionWithoutV)'" />
+    </ItemGroup>
+    <PropertyGroup Condition="'$(_IACTG_UseRuntimePack)' == 'true'">
+      <_IACTG_RuntimeIdentifier>$(RuntimeIdentifier)</_IACTG_RuntimeIdentifier>
+      <_IACTG_RuntimeIdentifier Condition="'$(_IACTG_RuntimeIdentifier)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</_IACTG_RuntimeIdentifier>
+      <_IACTG_RuntimePackName>@(_IACTG_KnownFrameworkReference->'%(RuntimePackNamePatterns)')</_IACTG_RuntimePackName>
+      <_IACTG_RuntimePackName>$(_IACTG_RuntimePackName.Replace('**RID**', '$(_IACTG_RuntimeIdentifier)'))</_IACTG_RuntimePackName>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_IACTG_UseRuntimePack)' == 'true'">
+      <!-- self-contained builds (or the project itself) may already download the runtime pack -->
+      <_IACTG_ExistingPackageDownload Include="@(PackageDownload)" Condition="'%(Identity)' == '$(_IACTG_RuntimePackName)'" />
+      <_IACTG_TargetingPack Include="@(TargetingPack)" Condition="'%(Identity)' == 'Microsoft.NETCore.App'" />
+    </ItemGroup>
+    <PropertyGroup Condition="'$(_IACTG_UseRuntimePack)' == 'true'">
+      <_IACTG_RuntimePackVersion>@(_IACTG_ExistingPackageDownload->'%(Version)')</_IACTG_RuntimePackVersion>
+      <_IACTG_RuntimePackVersion>$(_IACTG_RuntimePackVersion.Replace('[', '').Replace(']', ''))</_IACTG_RuntimePackVersion>
+      <!-- match the targeting pack so kept reference assemblies and swapped implementation assemblies come from the same release -->
+      <_IACTG_RuntimePackVersion Condition="'$(_IACTG_RuntimePackVersion)' == ''">@(_IACTG_TargetingPack->'%(NuGetPackageVersion)')</_IACTG_RuntimePackVersion>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="_IACTG_UseImplementationAssemblies"
+          Condition="'$(_IACTG_UseRuntimePack)' == 'true'">
+    <PropertyGroup>
+      <_IACTG_RuntimePackDirectory>$([MSBuild]::EnsureTrailingSlash($(NuGetPackageRoot)))$(_IACTG_RuntimePackName.ToLowerInvariant())/$(_IACTG_RuntimePackVersion)/runtimes/$(_IACTG_RuntimeIdentifier)/lib</_IACTG_RuntimePackDirectory>
+    </PropertyGroup>
+    <!--
+      The SDK only downloads runtime packs for self-contained builds, and restore never imports package targets
+      (ExcludeRestorePackageImports), so a PackageDownload from here would be ignored. Instead, restore a generated
+      project inside obj, which keeps the user's nuget.config, global.json and Directory.Build.* restore settings in effect.
+    -->
+    <PropertyGroup Condition="!Exists('$(_IACTG_RuntimePackDirectory)')">
+      <_IACTG_RuntimePackProject>$(_IACTG_IntermediatePath)/RuntimePack/RuntimePack.proj</_IACTG_RuntimePackProject>
+      <_IACTG_RuntimePackProjectContent>
+        <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>
+            <TargetFramework>net$(_TargetFrameworkVersionWithoutV)</TargetFramework>
+          </PropertyGroup>
+          <ItemGroup>
+            <PackageDownload Include="$(_IACTG_RuntimePackName)" Version="[$(_IACTG_RuntimePackVersion)]" />
+          </ItemGroup>
+        </Project>
+      </_IACTG_RuntimePackProjectContent>
+    </PropertyGroup>
+    <WriteLinesToFile Condition="!Exists('$(_IACTG_RuntimePackDirectory)')"
+                      File="$(_IACTG_RuntimePackProject)" Lines="$(_IACTG_RuntimePackProjectContent)" Overwrite="true" />
+    <MSBuild Condition="!Exists('$(_IACTG_RuntimePackDirectory)')"
+             Projects="$(_IACTG_RuntimePackProject)"
+             Targets="Restore"
+             Properties="TargetFramework=net$(_TargetFrameworkVersionWithoutV);RestorePackagesPath=$(NuGetPackageRoot);ManagePackageVersionsCentrally=false" />
+    <Error Condition="!Exists('$(_IACTG_RuntimePackDirectory)')"
+           Text="IgnoresAccessChecksToGenerator: runtime pack $(_IACTG_RuntimePackName) $(_IACTG_RuntimePackVersion) could not be restored to '$(_IACTG_RuntimePackDirectory)'." />
+    <ItemGroup>
+      <_IACTG_ImplementationAssembly Include="$(_IACTG_RuntimePackDirectory)/*/*.dll" />
+    </ItemGroup>
+    <ResolveImplementationReferences References="@(ReferencePath)"
+                                     ImplementationAssemblies="@(_IACTG_ImplementationAssembly)"
+                                     AssemblyNames="@(IgnoresAccessChecksTo)">
+      <Output TaskParameter="ReferencesToRemove" ItemName="_IACTG_ReferenceToRemove" />
+      <Output TaskParameter="ReferencesToAdd" ItemName="_IACTG_ReferenceToAdd" />
+    </ResolveImplementationReferences>
+    <ItemGroup>
+      <ReferencePath Remove="@(_IACTG_ReferenceToRemove)" />
+      <ReferencePath Include="@(_IACTG_ReferenceToAdd)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="GetIgnoresAccessChecksToGeneratorReferencePaths"
+          DependsOnTargets="_IACTG_CollectItems;_IACTG_ResolveRuntimePack;_IACTG_UseImplementationAssemblies"
+          Returns="@(_IACTG_InputReferencePath);@(_IACTG_OutputReferencePath)">
     <ItemGroup>
       <_IACTG_ReferencePathJoin Include="@(ReferencePath)" IgnoresAccessChecksTo="%(IgnoresAccessChecksTo.Identity)" />
       <_IACTG_InputReferencePath Include="@(_IACTG_ReferencePathJoin)" Condition=" '%(Filename)' == '%(IgnoresAccessChecksTo)' " />

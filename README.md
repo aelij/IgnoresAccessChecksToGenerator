@@ -22,7 +22,7 @@ Just add the package and define `IgnoresAccessChecksTo` items with the assemblie
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="IgnoresAccessChecksToGenerator" Version="0.8.0" PrivateAssets="All" />
+    <PackageReference Include="IgnoresAccessChecksToGenerator" Version="2.0.0" PrivateAssets="All" />
   </ItemGroup>
 
 </Project>
@@ -47,7 +47,7 @@ Use `IgnoresAccessChecksToExcludeTypeName` to keep specific types from being pub
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="IgnoresAccessChecksToGenerator" Version="0.8.0" PrivateAssets="All" />
+    <PackageReference Include="IgnoresAccessChecksToGenerator" Version="2.0.0" PrivateAssets="All" />
   </ItemGroup>
 
 </Project>
@@ -69,11 +69,37 @@ When set to `true`, the generator will not emit the `IgnoresAccessChecksToAttrib
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="IgnoresAccessChecksToGenerator" Version="0.8.0" PrivateAssets="All" />
+    <PackageReference Include="IgnoresAccessChecksToGenerator" Version="2.0.0" PrivateAssets="All" />
   </ItemGroup>
 
 </Project>
 ```
+
+### Accessing .NET runtime internals
+
+The .NET reference assemblies (`System.Runtime`, `System.Console`, etc.) contain no internals, and implementation-only assemblies such as `System.Private.CoreLib` aren't referenced at all. To access their internals, the generator compiles against the implementation assemblies from the runtime pack (`Microsoft.NETCore.App.Runtime.<rid>`), which it restores on first build. Only the references that would otherwise conflict with them are swapped; the rest remain reference assemblies.
+
+This is enabled automatically for `System.Private.*` assemblies:
+
+```xml
+<ItemGroup>
+  <IgnoresAccessChecksTo Include="System.Private.CoreLib" />
+</ItemGroup>
+```
+
+For other framework assemblies, enable it explicitly (or set it to `false` to disable it):
+
+```xml
+<PropertyGroup>
+  <IgnoresAccessChecksToUseRuntimePack>true</IgnoresAccessChecksToUseRuntimePack>
+</PropertyGroup>
+
+<ItemGroup>
+  <IgnoresAccessChecksTo Include="System.Console" />
+</ItemGroup>
+```
+
+The runtime pack matches the project's `RuntimeIdentifier`, or the build machine's when none is set. Runtime internals differ between versions and operating systems, so the resulting code is only guaranteed to work on the runtime it was compiled against.
 
 ### Using with project references
 
