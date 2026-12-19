@@ -27,6 +27,8 @@
       <_IACTG_OutputReferencePath Include="@(_IACTG_InputReferencePath->'$(_IACTG_IntermediatePath)/%(Filename)%(Extension)')" OriginalItemSpec="%(Identity)" />
     </ItemGroup>
     <ItemGroup>
+      <!-- the package path includes its version, so upgrading the package invalidates previously generated assemblies -->
+      <_IACTG_Manifest Include="$(MSBuildThisFileFullPath)" />
       <_IACTG_Manifest Include="@(IgnoresAccessChecksToExcludeTypeName->'%(Identity)^%(Assembly)')" />
       <_IACTG_Manifest Include="@(_IACTG_InputReferencePath)" />
     </ItemGroup>
