@@ -92,6 +92,58 @@ public class PublicizeInternalsTests
         }
     }
 
+    [TestMethod]
+    [DataRow(true, new[] { "SupportedOSPlatform(windows)" })]
+    [DataRow(false, new string[0])]
+    public void Execute_ImplementationAssembly_TakesPlatformAttributesFromReference(bool hasReference, string[] expected)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            var implementation = CreateWithPlatform(Path.Combine(dir, "impl"), "Lib", "unix");
+            var reference = CreateWithPlatform(Path.Combine(dir, "ref"), "Lib", "windows");
+            var output = Path.Combine(dir, "out");
+
+            var task = new PublicizeInternals
+            {
+                BuildEngine = new FakeBuildEngine(),
+                SourceReferences = [new TaskItem(implementation, new Dictionary<string, string>
+                {
+                    [ResolveImplementationReferences.ImplementationMetadata] = "true",
+                    [ResolveImplementationReferences.ReferenceAssemblyMetadata] = hasReference ? reference : "",
+                })],
+                AssemblyNames = [new TaskItem("Lib")],
+                IntermediateOutputPath = output,
+                GeneratedCodeFilePath = Path.Combine(output, "IgnoresAccessChecksTo.cs"),
+            };
+            Assert.IsTrue(task.Execute());
+
+            using var publicized = AssemblyDefinition.ReadAssembly(Path.Combine(output, "Lib.dll"));
+            var actual = publicized.CustomAttributes
+                .Where(a => a.AttributeType.Name.EndsWith("OSPlatformAttribute"))
+                .Select(a => $"{a.AttributeType.Name[..^"Attribute".Length]}({a.ConstructorArguments[0].Value})");
+            CollectionAssert.AreEqual(expected, actual.ToArray());
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static string CreateWithPlatform(string dir, string name, string platform)
+    {
+        var assembly = AssemblyDefinition.CreateAssembly(new AssemblyNameDefinition(name, new Version(1, 0)), name, ModuleKind.Dll);
+        var module = assembly.MainModule;
+        var attributeType = new TypeReference("System.Runtime.Versioning", "SupportedOSPlatformAttribute", module, module.TypeSystem.CoreLibrary);
+        var constructor = new MethodReference(".ctor", module.TypeSystem.Void, attributeType) { HasThis = true };
+        constructor.Parameters.Add(new ParameterDefinition(module.TypeSystem.String));
+        assembly.CustomAttributes.Add(new CustomAttribute(constructor) { ConstructorArguments = { new CustomAttributeArgument(module.TypeSystem.String, platform) } });
+
+        var path = Path.Combine(Directory.CreateDirectory(dir).FullName, name + ".dll");
+        assembly.Write(path);
+        return path;
+    }
+
     private sealed class FakeBuildEngine : IBuildEngine
     {
         public bool ContinueOnError => false;

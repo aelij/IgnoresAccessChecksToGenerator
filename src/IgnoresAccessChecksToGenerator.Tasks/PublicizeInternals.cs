@@ -67,7 +67,7 @@ namespace IgnoresAccessChecksToGenerator.Tasks
                 {
                     var targetAssemblyPath = Path.Combine(targetPath, Path.GetFileName(assemblyPath));
 
-                    CreatePublicAssembly(assemblyName, assemblyPath, targetAssemblyPath, excludedTypeNames);
+                    CreatePublicAssembly(assemblyName, assemblyPath, targetAssemblyPath, excludedTypeNames, assembly);
                     Log.LogMessageFromText("Created publicized assembly at " + targetAssemblyPath, MessageImportance.Normal);
                 }
             }
@@ -118,13 +118,16 @@ namespace System.Runtime.CompilerServices
             return content.TrimEnd() + Environment.NewLine;
         }
 
-        private void CreatePublicAssembly(string assemblyName, string source, string target, TypeExclusions excludedTypeNames)
+        private void CreatePublicAssembly(string assemblyName, string source, string target, TypeExclusions excludedTypeNames, ITaskItem item)
         {
             var assembly = AssemblyDefinition.ReadAssembly(source,
                 new ReaderParameters { AssemblyResolver = _resolver });
 
             foreach (var module in assembly.Modules)
             {
+                // Cecil can't write ReadyToRun images; the precompiled code isn't needed for a compile-time reference.
+                module.Attributes = (module.Attributes | ModuleAttributes.ILOnly) & ~ModuleAttributes.ILLibrary;
+
                 foreach (var type in module.GetTypes().Where(type => !excludedTypeNames.IsExcluded(assemblyName, type.FullName)))
                 {
                     if (!type.IsNested && type.IsNotPublic)
@@ -160,6 +163,11 @@ namespace System.Runtime.CompilerServices
                 }
             }
 
+            if (item.GetMetadata(ResolveImplementationReferences.ImplementationMetadata) == "true")
+            {
+                ReplacePlatformAttributes(assembly, item.GetMetadata(ResolveImplementationReferences.ReferenceAssemblyMetadata));
+            }
+
             assembly.Write(target, new WriterParameters { DeterministicMvid = true });
             // copy XML docs alongside the new assembly
             var xmlSource = Path.ChangeExtension(source, ".xml");
@@ -170,6 +178,39 @@ namespace System.Runtime.CompilerServices
                 Log.LogMessageFromText($"Copied XML docs to {xmlTarget}", MessageImportance.Low);
             }
         }
+
+        /// <summary>
+        /// Implementation builds mark the whole assembly with the OS they were built for (e.g. "unix"), which the platform
+        /// compatibility analyzer (CA1416) would apply to every API. Use the reference assembly's platform-neutral ones instead.
+        /// Member-level attributes are identical between the two, so they're kept.
+        /// </summary>
+        private static void ReplacePlatformAttributes(AssemblyDefinition assembly, string referencePath)
+        {
+            foreach (var attribute in assembly.CustomAttributes.Where(IsPlatformAttribute).ToList())
+            {
+                assembly.CustomAttributes.Remove(attribute);
+            }
+
+            if (string.IsNullOrEmpty(referencePath))
+            {
+                return;
+            }
+
+            using var reference = AssemblyDefinition.ReadAssembly(referencePath);
+            foreach (var attribute in reference.CustomAttributes.Where(IsPlatformAttribute))
+            {
+                var copy = new CustomAttribute(assembly.MainModule.ImportReference(attribute.Constructor));
+                foreach (var argument in attribute.ConstructorArguments)
+                {
+                    copy.ConstructorArguments.Add(new CustomAttributeArgument(assembly.MainModule.ImportReference(argument.Type), argument.Value));
+                }
+
+                assembly.CustomAttributes.Add(copy);
+            }
+        }
+
+        private static bool IsPlatformAttribute(CustomAttribute attribute) =>
+            attribute.AttributeType.FullName is "System.Runtime.Versioning.SupportedOSPlatformAttribute" or "System.Runtime.Versioning.UnsupportedOSPlatformAttribute";
 
         private string GetFullFilePath(string basePath, string path) =>
             Path.IsPathRooted(path) ? Path.GetFullPath(path) : Path.Combine(basePath, path);
