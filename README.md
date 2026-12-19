@@ -6,6 +6,8 @@ The `IgnoresAccessChecksToAttribute` is the reverse of the `InternalsVisibleToAt
 
 Since there's currently no compiler support for this attribute (I've [submitted a PR](https://github.com/dotnet/roslyn/pull/20870) to Roslyn), this package can be used as a workaround. It **generates reference assemblies where all the internal types & members become public**, and adds a C# file with the attribute and its instances.
 
+Each generated reference assembly is given a new, deterministic module version ID (MVID), derived from the original MVID, the assembly name and the excluded type names. This prevents IDEs that cache metadata by MVID (such as Rider/ReSharper) from confusing the publicized assembly with the original one, which could otherwise cause intermittent false "inaccessible due to its protection level" errors.
+
 ## Usage
 
 Just add the package and define `IgnoresAccessChecksTo` items with the assemblies you need access to.
