@@ -1,4 +1,7 @@
 using IgnoresAccessChecksToGenerator.Tasks;
+using Microsoft.Build.Framework;
+using Microsoft.Build.Utilities;
+using Mono.Cecil;
 
 namespace IgnoresAccessChecksToGenerator.Tasks.Test;
 
@@ -41,6 +44,66 @@ public class PublicizeInternalsTests
         StringAssert.Contains(content, "[assembly: System.Runtime.CompilerServices.IgnoresAccessChecksTo(\"Assembly1\")]");
         StringAssert.Contains(content, "[assembly: System.Runtime.CompilerServices.IgnoresAccessChecksTo(\"Assembly2\")]");
         Assert.IsFalse(content.Contains("class IgnoresAccessChecksToAttribute"));
+    }
+
+    [TestMethod]
+    public void Execute_PublicizedAssembly_HasDifferentDeterministicMvid()
+    {
+        var sourcePath = typeof(PublicizeInternals).Assembly.Location;
+        var assemblyName = Path.GetFileNameWithoutExtension(sourcePath);
+        var outputDir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+
+        try
+        {
+            Guid RunTask()
+            {
+                var task = new PublicizeInternals
+                {
+                    BuildEngine = new FakeBuildEngine(),
+                    SourceReferences = [new TaskItem(sourcePath)],
+                    AssemblyNames = [new TaskItem(assemblyName)],
+                    IntermediateOutputPath = outputDir,
+                    GeneratedCodeFilePath = Path.Combine(outputDir, "IgnoresAccessChecksTo.cs"),
+                };
+                Assert.IsTrue(task.Execute());
+
+                using var publicized = ModuleDefinition.ReadModule(Path.Combine(outputDir, Path.GetFileName(sourcePath)));
+                return publicized.Mvid;
+            }
+
+            Guid originalMvid;
+            using (var original = ModuleDefinition.ReadModule(sourcePath))
+            {
+                originalMvid = original.Mvid;
+            }
+
+            var first = RunTask();
+            var second = RunTask();
+
+            Assert.AreNotEqual(originalMvid, first);
+            Assert.AreEqual(first, second);
+        }
+        finally
+        {
+            if (Directory.Exists(outputDir))
+            {
+                Directory.Delete(outputDir, recursive: true);
+            }
+        }
+    }
+
+    private sealed class FakeBuildEngine : IBuildEngine
+    {
+        public bool ContinueOnError => false;
+        public int LineNumberOfTaskNode => 0;
+        public int ColumnNumberOfTaskNode => 0;
+        public string ProjectFileOfTaskNode => "";
+
+        public bool BuildProjectFile(string projectFileName, string[] targetNames, System.Collections.IDictionary globalProperties, System.Collections.IDictionary targetOutputs) => true;
+        public void LogCustomEvent(CustomBuildEventArgs e) { }
+        public void LogErrorEvent(BuildErrorEventArgs e) { }
+        public void LogMessageEvent(BuildMessageEventArgs e) { }
+        public void LogWarningEvent(BuildWarningEventArgs e) { }
     }
 }
 

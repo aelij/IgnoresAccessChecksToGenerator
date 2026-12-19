@@ -160,7 +160,7 @@ namespace System.Runtime.CompilerServices
                 }
             }
 
-            assembly.Write(target);
+            assembly.Write(target, new WriterParameters { DeterministicMvid = true });
             // copy XML docs alongside the new assembly
             var xmlSource = Path.ChangeExtension(source, ".xml");
             if (File.Exists(xmlSource))
